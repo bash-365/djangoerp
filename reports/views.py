@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.db.models import Q
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, permissions, status, viewsets
@@ -15,7 +16,7 @@ class ReportTemplateViewSet(viewsets.ModelViewSet):
     """
     API endpoint for report templates
     """
-    queryset = ReportTemplate.objects.all()
+    queryset = ReportTemplate.objects.order_by('pk')
     serializer_class = ReportTemplateSerializer
     permission_classes = [permissions.IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
@@ -31,7 +32,7 @@ class ReportTemplateViewSet(viewsets.ModelViewSet):
         if getattr(self, 'swagger_fake_view', False):
             return ReportTemplate.objects.none()
         user = self.request.user
-        return ReportTemplate.objects.filter(Q(is_system=True) | Q(created_by=user))
+        return self.queryset.filter(Q(is_system=True) | Q(created_by=user))
 
     def get_permissions(self):
         """
@@ -44,6 +45,21 @@ class ReportTemplateViewSet(viewsets.ModelViewSet):
         else:
             permission_classes = [permissions.IsAuthenticated, IsAccountant]
         return [permission() for permission in permission_classes]
+
+
+def dispatch_report(report):
+    """Publish after commit so a worker can see the row. Persist dispatch failures for retry."""
+    def enqueue():
+        try:
+            generate_report.delay(report.pk)
+        except Exception:
+            # In eager mode the task itself may already have recorded a more specific error.
+            SavedReport.objects.filter(pk=report.pk, status='generating').update(
+                status='failed', error_message='Could not start report generation. Please retry.',
+            )
+        report.refresh_from_db()
+
+    transaction.on_commit(enqueue)
 
 
 class SavedReportViewSet(viewsets.ModelViewSet):
@@ -71,6 +87,9 @@ class SavedReportViewSet(viewsets.ModelViewSet):
             pass
         return SavedReport.objects.filter(created_by=user)
 
+    def perform_create(self, serializer):
+        dispatch_report(serializer.save())
+
     @action(detail=True, methods=['post'])
     def regenerate(self, request, pk=None):
         """
@@ -82,14 +101,7 @@ class SavedReportViewSet(viewsets.ModelViewSet):
         report.error_message = ''
         report.save()
 
-        try:
-            generate_report.delay(report.id)
-            return Response({'status': 'Report generation started'})
-        except Exception as e:
-            report.status = 'failed'
-            report.error_message = str(e)
-            report.save()
-            return Response(
-                {'error': 'Failed to start report generation'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
+        dispatch_report(report)
+        if report.status == 'failed':
+            return Response({'error': report.error_message}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({'status': 'Report generation started'})

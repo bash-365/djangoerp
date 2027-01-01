@@ -1,4 +1,5 @@
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.test import override_settings
 from django.urls import reverse
@@ -8,9 +9,12 @@ from rest_framework.test import APITestCase
 from accounts.test_helpers import create_user
 from coa.models import Account, AccountType
 from journal.models import JournalEntry, JournalLine
+from journal.services import post_entry
 
 from .models import ReportTemplate, SavedReport
-from .report_generators import generate_balance_sheet, generate_general_ledger, generate_trial_balance
+from .report_generators import (
+    generate_balance_sheet, generate_cash_flow, generate_general_ledger, generate_trial_balance,
+)
 
 
 class ReportTemplateTests(APITestCase):
@@ -47,13 +51,30 @@ class SavedReportTests(APITestCase):
             name='Trial Balance', report_type='trial_balance', created_by=self.user,
         )
 
-    def test_create_saved_report(self):
+    def create_saved_report(self):
         response = self.client.post(reverse('savedreport-list'), {
             'template': self.template.id,
             'name': 'Q1 Trial Balance',
             'parameters': {'as_of_date': '2026-03-31'},
         }, format='json')
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_create_dispatches_after_commit(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            self.create_saved_report()
+            self.assertEqual(SavedReport.objects.get().status, 'generating')
+        saved = SavedReport.objects.get()
+        self.assertEqual(saved.status, 'completed')
+        self.assertTrue(saved.result_data['balanced'])
+
+    @patch('reports.views.generate_report.delay', side_effect=ConnectionError('broker offline'))
+    def test_failed_dispatch_is_retryable(self, delay):
+        with self.captureOnCommitCallbacks(execute=True):
+            self.create_saved_report()
+        saved = SavedReport.objects.get()
+        self.assertEqual(saved.status, 'failed')
+        self.assertTrue(saved.error_message)
+        delay.assert_called_once_with(saved.pk)
 
     def test_regenerate_actually_saves_decimal_result_data(self):
         # Regression test: result_data/parameters must use DjangoJSONEncoder.
@@ -65,7 +86,8 @@ class SavedReportTests(APITestCase):
             template=self.template, name='TB', parameters={'as_of_date': '2026-03-31'},
             created_by=self.user,
         )
-        response = self.client.post(reverse('savedreport-regenerate', args=[saved.id]))
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(reverse('savedreport-regenerate', args=[saved.id]))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         saved.refresh_from_db()
         self.assertEqual(saved.status, 'completed')
@@ -137,3 +159,38 @@ class ReportGeneratorTests(APITestCase):
         ledger = generate_general_ledger({'to_date': '2026-01-31'})['ledger']
         self.assertEqual(ledger[self.rent.code]['ending_balance'], Decimal('200.00'))
         self.assertNotIn(unused.code, ledger)
+
+
+class CashFlowTests(APITestCase):
+    def test_net_transfers_retired_accounts_cutoffs_and_unmapped_activity(self):
+        asset = AccountType.objects.get(code='AS')
+        bank = Account.objects.create(code='BANK', name='Bank', account_type=asset, is_active=False)
+        cash = Account.objects.create(code='TILL', name='Till', account_type=asset)
+        other = Account.objects.create(code='AR', name='Debtors', account_type=asset)
+        rent = Account.objects.create(code='RENT', name='Rent', account_type=AccountType.objects.get(code='EX'))
+
+        def entry(day, dr, cr, amount, status='posted'):
+            post_entry(date=day, description='Test', status=status, lines=[
+                {'account': dr, 'debit': amount}, {'account': cr, 'credit': amount},
+            ])
+
+        entry('2026-01-31', bank, other, '100')
+        entry('2026-02-01', cash, bank, '20')
+        entry('2026-02-02', cash, other, '15.25')
+        entry('2026-02-03', cash, other, '10', 'draft')
+        entry('2026-02-28', rent, cash, '4.15')
+        entry('2026-03-01', rent, bank, '2')
+        result = generate_cash_flow({
+            'cash_accounts': ['BANK', 'TILL'], 'from_date': '2026-02-01', 'to_date': '2026-02-28',
+            'activity_accounts': {'AR': 'operating'},
+        })
+        self.assertEqual(result['beginning_cash'], 100)
+        self.assertEqual(result['operating_total'], Decimal('15.25'))
+        self.assertEqual(result['unclassified_total'], Decimal('-4.15'))
+        self.assertEqual(len(result['unclassified_activities']), 1)
+        self.assertEqual(result['ending_cash'], Decimal('111.10'))
+
+    def test_cash_must_be_configured(self):
+        for params in ({}, {'cash_accounts': ['missing']}):
+            with self.assertRaises(ValueError):
+                generate_cash_flow(params)

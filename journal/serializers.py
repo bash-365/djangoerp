@@ -1,6 +1,8 @@
 from django.db import transaction
 from rest_framework import serializers
 
+from core.audit import log_event
+
 from .models import JournalEntry, JournalLine
 from .services import next_entry_number, validate_lines
 
@@ -63,6 +65,8 @@ class JournalEntrySerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     f"{self.instance.entry_number} has been reversed; a reversed entry cannot be voided"
                 )
+            if self.instance.source_reference:
+                raise serializers.ValidationError('Correct a document posting through its source document.')
             for field in ('date', 'description'):
                 if field in data and data[field] != getattr(self.instance, field):
                     raise serializers.ValidationError(f"Cannot change {field} while voiding a posted entry")
@@ -91,12 +95,18 @@ class JournalEntrySerializer(serializers.ModelSerializer):
             for line_data in lines_data:
                 JournalLine.objects.create(entry=journal_entry, **line_data)
 
+            if journal_entry.status == 'posted':
+                log_event(journal_entry.created_by, 'journal.post', journal_entry)
+
         return journal_entry
 
     def update(self, instance, validated_data):
-        lines_data = validated_data.pop('lines', None)
-
         with transaction.atomic():
+            instance = JournalEntry.objects.select_for_update().get(pk=instance.pk)
+            self.instance = instance
+            self.validate(validated_data)
+            lines_data = validated_data.pop('lines', None)
+            previous = instance.status
             for attr, value in validated_data.items():
                 setattr(instance, attr, value)
             instance.save()
@@ -106,6 +116,10 @@ class JournalEntrySerializer(serializers.ModelSerializer):
 
                 for line_data in lines_data:
                     JournalLine.objects.create(entry=instance, **line_data)
+
+            if previous != instance.status and instance.status in ('posted', 'voided'):
+                event = 'journal.post' if instance.status == 'posted' else 'journal.void'
+                log_event(self.context['request'].user, event, instance)
 
         return instance
 

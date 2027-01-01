@@ -142,12 +142,15 @@ export async function formView(ctx, resource, id) {
   }
   const grid = h('div', {class: 'form-grid'}, names.map((name) => {
     const meta = resource.fields[name];
+    const cashHelp = resource.key === 'finance.report-templates' && name === 'configuration'
+      ? 'Cash flow requires cash_accounts (asset codes). Example: {"cash_accounts":["1000"],"activity_accounts":{"1100":"operating","2100":"operating","3000":"financing"}}'
+      : '';
     const wide = meta.type === 'long' || meta.type === 'json';
     const error = h('div', {class: 'field-error', id: `err-${name}`});
     const input = inputFor(shell, name, meta, values[name], record, (v) => { values[name] = v; });
     const field = h(meta.type === 'ref' ? 'div' : 'label', {class: 'field' + (wide ? ' wide' : ''), for: meta.type === 'ref' ? null : `f-${name}`},
       h('span', {}, meta.label, meta.required ? h('span', {class: 'req', text: ' *', 'aria-hidden': 'true'}) : null),
-      input, meta.help ? h('span', {class: 'help', text: meta.help}) : null, error);
+      input, (cashHelp || meta.help) ? h('span', {class: 'help', text: cashHelp || meta.help}) : null, error);
     fieldEls[name] = {field, error};
     return field;
   }));
@@ -166,6 +169,7 @@ export async function formView(ctx, resource, id) {
       const meta = resource.fields[name];
       let v = values[name];
       if (v === '' || v === undefined) v = meta.type === 'text' || meta.type === 'long' || meta.type === 'email' ? '' : null;
+      if (meta.type === 'json' && !meta.required && (v === null || !String(v).trim())) continue;
       if (meta.type === 'json' && typeof v === 'string' && v.trim()) {
         try { v = JSON.parse(v); } catch (err) { fieldEls[name].error.textContent = 'Not valid JSON'; return; }
       }

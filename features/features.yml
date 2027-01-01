@@ -53,6 +53,12 @@ features:
     surface: infra
     link: "djangoerp/celery.py"
     docs: "README.md"
+    tests: ["reports/tests.py", "verify/cycles.mjs"]
+    scenarios: ["verify/cycles/record-to-report.yml"]
+    evidence: ["test/evidence/record-to-report"]
+    verified:
+      date: 2027-01-01
+      by: agent
   - id: DJERP-005
     title: "Swagger/ReDoc API docs"
     description: "Swagger/ReDoc API docs"
@@ -193,6 +199,11 @@ features:
     link: "workspace/services.py"
     docs: "workspace/README.md"
     tests: ["workspace/tests.py"]
+    scenarios: ["verify/cycles/record-to-report.yml"]
+    evidence: ["test/evidence/record-to-report"]
+    verified:
+      date: 2027-01-01
+      by: agent
   - id: DJERP-018
     title: "Global search, work queues and statements in the shell"
     description: "The header searches every resource the role can read through each viewset's search fields, ranked by title match; the home page shows work queues (orders to confirm, ship or invoice, invoices to post or collect, receipts due, work orders to start, planned orders to convert) and module counts; the statements page renders the trial balance, balance sheet, income statement and general ledger from reports.report_generators"
@@ -203,3 +214,8 @@ features:
     link: "/app/finance/statements/"
     docs: "workspace/README.md"
     tests: ["workspace/tests.py"]
+    scenarios: ["verify/cycles/record-to-report.yml"]
+    evidence: ["test/evidence/record-to-report"]
+    verified:
+      date: 2027-01-01
+      by: agent

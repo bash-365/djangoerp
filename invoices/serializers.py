@@ -1,12 +1,22 @@
+from django.db import transaction
 from rest_framework import serializers
 
 from .models import Invoice, InvoiceLineItem, Payment
+from .services import validate_line_total
 
 
 class InvoiceLineItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = InvoiceLineItem
         fields = ['id', 'product', 'description', 'quantity', 'unit_price', 'total']
+
+    def validate(self, data):
+        # Nested PATCH replaces whole lines, even when the parent is partial.
+        for field in ('quantity', 'unit_price', 'total'):
+            if field not in data:
+                raise serializers.ValidationError({field: 'Required when replacing lines.'})
+        validate_line_total(data['quantity'], data['unit_price'], data['total'])
+        return data
 
 
 class InvoiceSerializer(serializers.ModelSerializer):
@@ -35,6 +45,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('Invoice partner must be flagged is_customer.')
         return data
 
+    @transaction.atomic
     def create(self, validated_data):
         line_items_data = validated_data.pop('line_items')
         invoice = Invoice.objects.create(**validated_data)
@@ -42,6 +53,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
             InvoiceLineItem.objects.create(invoice=invoice, **item_data)
         return invoice
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         line_items_data = validated_data.pop('line_items', None)
         for attr, value in validated_data.items():

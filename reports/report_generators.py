@@ -1,4 +1,6 @@
 from datetime import datetime
+from decimal import Decimal
+from itertools import groupby
 
 from celery import shared_task
 from django.db.models import Exists, OuterRef, Q, Sum
@@ -29,8 +31,8 @@ def generate_report(report_id):
     """
     from .models import SavedReport
 
+    report = SavedReport.objects.select_related('template').get(id=report_id)
     try:
-        report = SavedReport.objects.get(id=report_id)
 
         report_type = report.template.report_type
         parameters = report.parameters
@@ -40,7 +42,7 @@ def generate_report(report_id):
         elif report_type == 'income_statement':
             result = generate_income_statement(parameters)
         elif report_type == 'cash_flow':
-            result = generate_cash_flow(parameters)
+            result = generate_cash_flow({**report.template.configuration, **parameters})
         elif report_type == 'general_ledger':
             result = generate_general_ledger(parameters)
         elif report_type == 'trial_balance':
@@ -50,13 +52,12 @@ def generate_report(report_id):
 
         report.result_data = result
         report.status = 'completed'
-        report.save()
-
-    except Exception as e:
-        if report:
-            report.status = 'failed'
-            report.error_message = str(e)
-            report.save()
+        report.error_message = ''
+        report.save(update_fields=['status', 'result_data', 'error_message'])
+    except Exception as exc:
+        report.status = 'failed'
+        report.error_message = str(exc)
+        report.save(update_fields=['status', 'error_message'])
         raise
 
 
@@ -256,55 +257,56 @@ def generate_general_ledger(parameters):
 
 
 def generate_cash_flow(parameters):
-    """
-    Generate a cash flow statement
-    """
-    from_date = parameters.get('from_date')
-    to_date = parameters.get('to_date', datetime.now().strftime('%Y-%m-%d'))
+    """Net posted cash movements per entry. Only explicit counter-account mappings classify activity."""
+    start = parameters.get('from_date')
+    end = parameters.get('to_date') or datetime.now().date().isoformat()
+    codes = parameters.get('cash_accounts')
+    if not isinstance(codes, list) or not codes or not all(isinstance(code, str) for code in codes):
+        raise ValueError('Set cash_accounts to a list of cash or bank asset account codes.')
+    cash = set(codes)
+    assets = Account.objects.filter(code__in=cash, account_type__code='AS')
+    if assets.count() != len(cash):
+        raise ValueError('Every cash account must be an existing asset account.')
+    mapping = parameters.get('activity_accounts', {})
+    groups = ('operating', 'investing', 'financing', 'unclassified')
+    if not isinstance(mapping, dict) or any(group not in groups for group in mapping.values()):
+        raise ValueError('Map counter-account codes to operating, investing or financing in activity_accounts.')
+    if start and str(start) > str(end):
+        raise ValueError('from_date cannot follow to_date.')
 
-    # This is a simplified cash flow calculation
-    # A real implementation would require more detailed categorization
-    cash_accounts = Account.objects.filter(code__startswith='101')  # Assuming 101 is cash
+    lines = JournalLine.objects.filter(entry__status='posted', entry__date__lte=end, account__code__in=cash)
+    opening = Decimal('0.00')
+    if start:
+        prior = lines.filter(entry__date__lt=start).aggregate(dr=Sum('debit'), cr=Sum('credit'))
+        opening += (prior['dr'] or 0) - (prior['cr'] or 0)
+        lines = lines.filter(entry__date__gte=start)
 
-    operating_activities = []
-    operating_total = 0
+    result = {'from_date': start, 'to_date': end, 'cash_accounts': sorted(cash), 'beginning_cash': opening}
+    for group in groups:
+        result[f'{group}_activities'] = []
+        result[f'{group}_total'] = Decimal('0.00')
 
-    investing_activities = []
-    investing_total = 0
+    # Include all lines of the matching entries. Transfers between selected cash accounts net to zero.
+    entries = JournalLine.objects.filter(entry_id__in=lines.values('entry_id')).select_related('entry', 'account')
 
-    financing_activities = []
-    financing_total = 0
-
-    beginning_cash = 0
-    for account in cash_accounts:
-        debit_sum = JournalLine.objects.filter(
-            account=account,
-            entry__date__lt=from_date if from_date else '1900-01-01',
-            entry__status='posted'
-        ).aggregate(Sum('debit'))['debit__sum'] or 0
-
-        credit_sum = JournalLine.objects.filter(
-            account=account,
-            entry__date__lt=from_date if from_date else '1900-01-01',
-            entry__status='posted'
-        ).aggregate(Sum('credit'))['credit__sum'] or 0
-
-        beginning_cash += debit_sum - credit_sum
-
-    ending_cash = beginning_cash + operating_total + investing_total + financing_total
-
-    return {
-        'from_date': from_date,
-        'to_date': to_date,
-        'operating_activities': operating_activities,
-        'operating_total': operating_total,
-        'investing_activities': investing_activities,
-        'investing_total': investing_total,
-        'financing_activities': financing_activities,
-        'financing_total': financing_total,
-        'beginning_cash': beginning_cash,
-        'ending_cash': ending_cash,
-    }
+    closing = opening
+    for _, rows in groupby(entries.order_by('entry__date', 'entry_id', 'id'), key=lambda line: line.entry_id):
+        items = list(rows)
+        entry = items[0].entry
+        amount = sum(line.debit - line.credit for line in items if line.account.code in cash)
+        if not amount:
+            continue
+        counters = sorted({line.account.code for line in items if line.account.code not in cash})
+        classes = {mapping.get(code, 'unclassified') for code in counters}
+        group = classes.pop() if len(classes) == 1 else 'unclassified'
+        result[f'{group}_activities'].append({
+            'entry': entry.entry_number, 'date': entry.date.isoformat(), 'description': entry.description,
+            'counter_accounts': counters, 'amount': amount,
+        })
+        result[f'{group}_total'] += amount
+        closing += amount
+    result['ending_cash'] = closing
+    return result
 
 
 def generate_custom_report(configuration, parameters):

@@ -1,6 +1,7 @@
 from decimal import Decimal
 from unittest import mock
 
+from django.contrib import admin
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.urls import reverse
@@ -495,6 +496,16 @@ class ReversingEntryTests(APITestCase):
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn(says, str(response.data))
         self.assertEqual(JournalEntry.objects.filter(reverses__isnull=False).count(), 1)
+
+    def test_admin_ledger_is_view_only_even_for_superusers(self):
+        request = mock.Mock()
+        request.user.has_perm.return_value = True
+        for obj in (self.original, self.original.lines.first()):
+            model_admin = admin.site._registry[type(obj)]
+            self.assertTrue(model_admin.has_view_permission(request, obj))
+            self.assertFalse(model_admin.has_add_permission(request))
+            self.assertFalse(model_admin.has_change_permission(request, obj))
+            self.assertFalse(model_admin.has_delete_permission(request, obj))
 
     def test_reversal_pair_cannot_be_voided(self):
         reversal = JournalEntry.objects.get(pk=self._reverse(self.original).data['id'])

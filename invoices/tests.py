@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.db.models import ProtectedError
 from django.urls import reverse
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.test import APITestCase
 
 from accounts.test_helpers import create_user
@@ -117,6 +117,37 @@ class InvoicePostingTests(APITestCase):
         post_payment(payment, user=self.user)
         invoice.refresh_from_db()
         self.assertEqual(invoice.status, 'paid')
+
+    def test_line_amount_must_match_even_if_header_agrees(self):
+        invoice = self.make_invoice(partner=self.demo['customer'], product=self.demo['products']['widget'])
+        response = self.client.patch(reverse('invoice-detail', args=[invoice.pk]), {
+            'total': '1.00', 'line_items': [
+                {'description': 'Widgets', 'quantity': '2', 'unit_price': '250', 'total': '1.00'},
+            ],
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+        invoice.line_items.update(total=1)
+        invoice.total = 1
+        with self.assertRaises(serializers.ValidationError):
+            post_invoice(invoice, user=self.user)
+        self.assertIsNone(invoice.journal_entry_id)
+
+    def test_fractional_sales_inputs_survive_round_trip(self):
+        invoice = self.make_invoice(partner=self.demo['customer'], product=self.demo['products']['widget'])
+        invoice.line_items.update(quantity=Decimal('1.125'), unit_price=Decimal('8.8889'), total=10)
+        invoice.total = 10
+        invoice.save()
+        post_invoice(invoice, user=self.user)
+        self.assertEqual(invoice.journal_entry.lines.get(debit__gt=0).debit, 10)
+
+    def test_invoice_entry_cannot_be_voided_separately(self):
+        invoice = self.make_invoice(partner=self.demo['customer'], product=self.demo['products']['widget'])
+        post_invoice(invoice, user=self.user)
+        response = self.client.patch(reverse('journalentry-detail', args=[invoice.journal_entry_id]),
+                                     {'status': 'voided'}, format='json')
+        self.assertEqual(response.status_code, 400)
+        invoice.journal_entry.refresh_from_db()
+        self.assertEqual(invoice.journal_entry.status, 'posted')
 
     def test_posted_invoice_cannot_be_edited(self):
         invoice = self.make_invoice(

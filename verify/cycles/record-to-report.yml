@@ -1,0 +1,28 @@
+id: record-to-report
+features: [DJERP-004, DJERP-017, DJERP-018]
+title: "Reconcile the paid order, saved reports and statements"
+description: "Run through verify/cycles.mjs after the four workflows on a disposable company."
+viewports: [desktop, mobile]
+steps:
+  - goto: /app/sales/orders/1/?tab=accounting
+  - cycle-sign-in: true
+  - wait: { selector: '#detail-panel:has-text("Balanced")' }
+  - expect: { text: "SO-00001" }
+  - expect: { text: "Invoiced" }
+  - screenshot: sales-postings
+  - goto: /app/finance/saved-reports/
+  - wait: { selector: '#erp-page tbody tr:has-text("Cash reconciliation")' }
+  - expect: { count: { selector: '#erp-page tbody tr:has-text("Completed")', min: 2, max: 2 } }
+  - screenshot: saved-reports
+  - goto: /app/finance/statements/?report=balance_sheet
+  - wait: { selector: '#erp-page table:has-text("10,900.00")' }
+  - expect: { text: "10,200.00" }
+  - expect: { text: "✓ Balanced" }
+  - expect: { no_horizontal_scroll: true }
+  - expect: { no_console_errors: true }
+  - screenshot: balance-sheet
+  - goto: /app/finance/statements/?report=income_statement
+  - wait: { selector: '#erp-page table:has-text("900.00")' }
+  - expect: { text: "1,250.00" }
+  - expect: { text: "350.00" }
+  - screenshot: income-statement

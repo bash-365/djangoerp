@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.db.models import ProtectedError
 from django.urls import reverse
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.test import APITestCase
 
 from accounts.test_helpers import create_user
@@ -59,6 +59,16 @@ class StockLedgerTests(APITestCase):
             services.complete_move(issue, user=self.user)
         level = StockLevel.objects.get(product=self.product, warehouse=self.warehouse)
         self.assertEqual(level.quantity_on_hand, Decimal('5.000'))
+
+    def test_cancel_rechecks_locked_status(self):
+        stale = services.create_move(product=self.product, warehouse=self.warehouse, move_type='receipt',
+                                     quantity=3, unit_cost=4, created_by=self.user)
+        services.complete_move(stale, user=self.user)
+        with self.assertRaises(serializers.ValidationError):
+            services.cancel_move(stale, user=self.user)
+        stale.refresh_from_db()
+        self.assertEqual(stale.status, 'done')
+        self.assertEqual(services.get_on_hand(self.product, self.warehouse), 3)
 
     def test_only_done_moves_count(self):
         services.create_move(

@@ -14,6 +14,11 @@ class ReportTemplateSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['is_system', 'created_by', 'created_at', 'updated_at']
 
+    def validate_configuration(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError('Use a JSON object.')
+        return value
+
     def create(self, validated_data):
         validated_data['created_by'] = self.context['request'].user
         return super().create(validated_data)
@@ -22,6 +27,11 @@ class ReportTemplateSerializer(serializers.ModelSerializer):
 class SavedReportSerializer(serializers.ModelSerializer):
     created_by_display = serializers.StringRelatedField(source='created_by', read_only=True)
     template_name = serializers.StringRelatedField(source='template', read_only=True)
+
+    def validate_parameters(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError('Use a JSON object.')
+        return value
 
     class Meta:
         model = SavedReport
