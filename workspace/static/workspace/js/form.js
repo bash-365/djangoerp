@@ -166,6 +166,7 @@ export async function formView(ctx, resource, id) {
       const meta = resource.fields[name];
       let v = values[name];
       if (v === '' || v === undefined) v = meta.type === 'text' || meta.type === 'long' || meta.type === 'email' ? '' : null;
+      if (meta.type === 'json' && !meta.required && (v === null || !String(v).trim())) continue;
       if (meta.type === 'json' && typeof v === 'string' && v.trim()) {
         try { v = JSON.parse(v); } catch (err) { fieldEls[name].error.textContent = 'Not valid JSON'; return; }
       }

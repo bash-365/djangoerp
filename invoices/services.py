@@ -11,6 +11,14 @@ from journal.services import post_entry
 VALUE_PLACES = Decimal('0.01')
 
 
+def validate_line_total(quantity, unit_price, total):
+    if quantity <= 0 or unit_price < 0:
+        raise serializers.ValidationError('Quantity must be positive and unit price cannot be negative.')
+    expected = (quantity * unit_price).quantize(VALUE_PLACES)
+    if total != expected:
+        raise serializers.ValidationError({'total': f'Expected {expected} from quantity × unit price.'})
+
+
 def post_invoice(invoice, user=None, posting_date=None):
     """
     Post a customer invoice to the ledger: Dr the partner's receivable account
@@ -35,6 +43,7 @@ def post_invoice(invoice, user=None, posting_date=None):
 
     revenue_by_account = {}
     for item in line_items:
+        validate_line_total(item.quantity, item.unit_price, item.total)
         account = None
         if item.product_id and item.product.category_id:
             account = item.product.category.revenue_account

@@ -102,8 +102,10 @@ def complete_move(move, user=None, total_value=None):
         return move
 
 
+@transaction.atomic
 def cancel_move(move, user=None):
     """Cancel a draft move. Done moves are history — correct them with an opposing move."""
+    move = StockMove.objects.select_for_update().get(pk=move.pk)
     if move.status != 'draft':
         raise serializers.ValidationError('Only draft moves can be cancelled; post an opposing adjustment instead')
     move.status = 'cancelled'
