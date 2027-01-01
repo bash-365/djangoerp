@@ -142,12 +142,15 @@ export async function formView(ctx, resource, id) {
   }
   const grid = h('div', {class: 'form-grid'}, names.map((name) => {
     const meta = resource.fields[name];
+    const cashHelp = resource.key === 'finance.report-templates' && name === 'configuration'
+      ? 'Cash flow requires cash_accounts (asset codes). Example: {"cash_accounts":["1000"],"activity_accounts":{"1100":"operating","2100":"operating","3000":"financing"}}'
+      : '';
     const wide = meta.type === 'long' || meta.type === 'json';
     const error = h('div', {class: 'field-error', id: `err-${name}`});
     const input = inputFor(shell, name, meta, values[name], record, (v) => { values[name] = v; });
     const field = h(meta.type === 'ref' ? 'div' : 'label', {class: 'field' + (wide ? ' wide' : ''), for: meta.type === 'ref' ? null : `f-${name}`},
       h('span', {}, meta.label, meta.required ? h('span', {class: 'req', text: ' *', 'aria-hidden': 'true'}) : null),
-      input, meta.help ? h('span', {class: 'help', text: meta.help}) : null, error);
+      input, (cashHelp || meta.help) ? h('span', {class: 'help', text: cashHelp || meta.help}) : null, error);
     fieldEls[name] = {field, error};
     return field;
   }));

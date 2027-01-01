@@ -90,6 +90,27 @@ Development and tests run unthrottled with plain-text logs. `manage.py test` kee
 
 `python manage.py demo_erp` builds a demo company (chart of accounts, GL mappings, partners, warehouse, a make/buy product structure with a BOM), then runs the full loop through the same services the API uses: sales order → MRP run → planned orders (pegged, lead-time offset) → purchase order + work order → goods receipt → production at rolled-up cost → shipment → customer invoice → payment → supplier settlement → trial balance / balance sheet / income statement. It exits non-zero if the books don't balance. The same flow is pinned with exact numbers in `core/tests.py::EndToEndERPFlowTests`.
 
+### Record the four business cycles
+
+Run these once from the repository root with Docker and Node available. The recorder uses the development image with the current source mounted read-only. It chooses a free loopback port and a new SQLite database, creates a temporary test user and sample master data and removes the container on exit. There is no shared database or external login option.
+
+```bash
+docker build --target dev -t djangoerp-web .
+npm install --prefix verify --no-save --no-package-lock @playwright/test yaml
+verify/node_modules/.bin/playwright install chromium
+node verify/cycles.mjs
+```
+
+Repeat `node verify/cycles.mjs` for a new timestamped directory or pass a new output directory. Open `index.html` for the chapter player, statements, journal, movements, audit trail and CSV downloads. The original WebM, screenshots, `books.json`, `session.json` and desktop and mobile checks under `verification/` travel with it. Set `CYCLES_FAST=1` for shorter viewing pauses. A failed run exits nonzero and retains diagnostics.
+
+The browser posts 10,000 capital, confirms five widgets for ACME, runs MRP and converts its proposals, receives components for 1,050, settles Supply Co through a journal referencing the purchase order, builds, ships, invoices and collects 1,250. It saves the ledger and cash flow reports and regenerates cash flow. The read-only reconciliation checks seven journal entries, six stock moves, zero open AR and AP, 10,200 cash, 700 inventory and net income of 900. This uses the receipt accrual and manual supplier settlement supported by the ERP. It does not create a vendor bill or close a fiscal period.
+
+### Posting and reporting safeguards
+
+Invoice lines preserve sales quantities to three places and prices to four. Each line total must match the extended price rounded to cents, including at posting. Correct document journal entries through the owning workflow. The journal register in Django admin is view-only. Manual posting and voiding now appear in the audit trail.
+
+Saving a report through the workspace or API dispatches generation after commit. Failed dispatch is recorded for retry. For cash flow specify the cash asset codes and classify counter-account codes in the template configuration or report parameters. The demo uses `{"cash_accounts":["1000"],"activity_accounts":{"1100":"operating","2100":"operating","3000":"financing"}}`. An omitted or invalid cash account list fails explicitly. Each posted entry contributes its net change across the selected accounts. Internal transfers net to zero. Mixed or unknown classifications appear under `unclassified` and still contribute to ending cash. Review those entries before relying on category totals.
+
 ## Technology stack
 
 * **Backend:** Python 3.12+, Django 6.1, Django REST Framework

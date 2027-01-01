@@ -139,6 +139,18 @@ async function runStep(page, step, ctx) {
       }
       case 'click': await firstLoc(page, arg).click({ timeout: 10000 }); break;
       case 'fill': await firstLoc(page, arg.selector).fill(String(arg.value ?? ''), { timeout: 10000 }); break;
+      case 'cycle-sign-in': {
+        // Only the isolated cycle runner supplies this ephemeral password. Keep it out of scenario logs.
+        const url = new URL(page.url());
+        const password = process.env.CYCLE_DEMO_PASSWORD;
+        if (!password || url.origin !== BASE || url.hostname !== '127.0.0.1' || url.protocol !== 'http:') {
+          throw new Error('Run this scenario with node verify/cycles.mjs against its own loopback database.');
+        }
+        await page.locator('#erp-login input[name=username]').fill('cycle-demo');
+        await page.locator('#erp-login input[type=password]').fill(password);
+        await page.locator('#erp-login button[type=submit]').click();
+        break;
+      }
       case 'press': await page.keyboard.press(String(arg)); break;
       case 'select': await firstLoc(page, arg.selector).selectOption(String(arg.value), { timeout: 10000 }); break;
       case 'hover': await firstLoc(page, arg).hover({ timeout: 10000 }); break;

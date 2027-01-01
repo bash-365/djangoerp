@@ -9,6 +9,7 @@ celerybeat-schedule
 celerybeat.pid
 # verify/runner.mjs dependencies, installed per run (README: Development)
 node_modules/
+/erp-cycles-*/
 
 # OS noise
 .DS_Store

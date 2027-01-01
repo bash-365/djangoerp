@@ -47,4 +47,6 @@ No build step: the scripts are ES modules served as static files. The session is
 
 ## Tests and evidence
 
+[Record the four business cycles](../README.md#record-the-four-business-cycles) runs a complete signed-in browser session on a temporary database. The report template form shows an example cash account mapping. Optional JSON fields left blank use their server defaults. The saved report, its true lifecycle step and both statements are checked at desktop and mobile widths.
+
 `python manage.py test workspace` covers the registry against the API, the access matrix against the permission classes, each flow builder on the `demo_erp` books, the read models by role, and the shell routes. The browser scenario `verify/scenarios/workspace-shell.yml` and the signed-in captures in [`test/evidence/workspace-shell/`](../test/evidence/workspace-shell/README.md) show it working end to end, including order to cash through the screens.
